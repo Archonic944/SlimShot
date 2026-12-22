@@ -447,6 +447,8 @@ struct CompressionResult {
 }
 
 enum Transcoder {
+    static let inProgressDirName = "slimshot-in-progress"
+
     static func compressFile(
         at inputURL: URL,
         destinationMP4: URL,
@@ -469,12 +471,13 @@ enum Transcoder {
         let srAttr = XAttr.get(XAttr.screenRecording, at: inputURL.path)
 
         let parentDir = destinationMP4.deletingLastPathComponent()
-        let stagingRoot = parentDir.appendingPathComponent(".slimshot-tmp", isDirectory: true)
+        let stagingRoot = parentDir.appendingPathComponent(inProgressDirName, isDirectory: true)
         let jobDir = stagingRoot.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try fm.createDirectory(at: jobDir, withIntermediateDirectories: true)
         defer {
             try? fm.removeItem(at: jobDir)
-            if let items = try? fm.contentsOfDirectory(atPath: stagingRoot.path), items.isEmpty {
+            if let items = try? fm.contentsOfDirectory(atPath: stagingRoot.path),
+               items.filter({ $0 != ".DS_Store" }).isEmpty {
                 try? fm.removeItem(at: stagingRoot)
             }
         }
@@ -1356,7 +1359,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let entries = try? fm.contentsOfDirectory(atPath: dir) else { return }
 
         for name in entries {
-            if name.hasPrefix(".") { continue }
+            if name.hasPrefix(".") || name == Transcoder.inProgressDirName { continue }
             guard name.lowercased().hasSuffix(".mov") else { continue }
 
             let fullPath = (dir as NSString).appendingPathComponent(name)
