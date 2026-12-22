@@ -1,0 +1,7 @@
+build/
+dist/
+*.o
+*.pkg
+*.zip
+.DS_Store
+assets/AppIcon.iconset/

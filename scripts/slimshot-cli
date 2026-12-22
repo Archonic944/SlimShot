@@ -1,0 +1,37 @@
+#!/bin/zsh
+set -e
+
+if [ -x "/Applications/SlimShot.app/Contents/MacOS/SlimShot" ]; then
+    APP_DIR="/Applications/SlimShot.app"
+elif [ -x "$HOME/Applications/SlimShot.app/Contents/MacOS/SlimShot" ]; then
+    APP_DIR="$HOME/Applications/SlimShot.app"
+else
+    echo "SlimShot.app not found in /Applications or ~/Applications." >&2
+    exit 1
+fi
+
+APP_BIN="$APP_DIR/Contents/MacOS/SlimShot"
+
+if [ $# -eq 0 ]; then
+    exec "$APP_BIN" status
+fi
+
+case "$1" in
+    restart)
+        launchctl kickstart -k "gui/$(id -u)/com.gabriel.slimshot"
+        echo "SlimShot daemon restarted."
+        ;;
+    uninstall)
+        if [ -x "$APP_DIR/Contents/Resources/uninstall.sh" ]; then
+            exec "$APP_DIR/Contents/Resources/uninstall.sh"
+        else
+            echo "Unloading LaunchAgent..."
+            launchctl bootout "gui/$(id -u)/com.gabriel.slimshot" 2>/dev/null || true
+            rm -f "$HOME/Library/LaunchAgents/com.gabriel.slimshot.plist"
+            echo "Removed LaunchAgent. You may now delete $APP_DIR."
+        fi
+        ;;
+    *)
+        exec "$APP_BIN" "$@"
+        ;;
+esac
