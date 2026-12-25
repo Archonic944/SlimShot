@@ -317,6 +317,7 @@ final class SystemAudioCoordinator {
     private var activePCMURL: URL?
     private var procExitSource: DispatchSourceProcess?
     private var lastCompleted: CapturedSysAudio?
+    var onCaptureStopped: (() -> Void)?
 
     init(prefs: Prefs) {
         self.prefs = prefs
@@ -404,6 +405,11 @@ final class SystemAudioCoordinator {
         lock.lock()
         lastCompleted = captured
         lock.unlock()
+
+        let stoppedCallback = onCaptureStopped
+        DispatchQueue.main.async {
+            stoppedCallback?()
+        }
 
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 90.0) { [weak self] in
             guard let self = self else { return }
@@ -802,6 +808,7 @@ final class NotchEarView: NSView {
 final class NotchIndicatorController {
     private let prefs: Prefs
     private let audioCoordinator: SystemAudioCoordinator
+    var onToolbarClosed: (() -> Void)?
     private var panel: ClickThroughPanel!
     private var earView: NotchEarView!
     private var trackTimer: Timer?
@@ -1124,6 +1131,7 @@ final class NotchIndicatorController {
             optionTapArmed = false
             ctrlTapArmed = false
             hideIndicator()
+            onToolbarClosed?()
             postToolbarTicks = 0
             let extend = CFAbsoluteTimeGetCurrent() + 1.0
             if extend > burstDeadline { burstDeadline = extend }
@@ -1267,6 +1275,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         audioCoordinator = SystemAudioCoordinator(prefs: prefs)
         indicator = NotchIndicatorController(prefs: prefs, audioCoordinator: audioCoordinator)
+        indicator.onToolbarClosed = { [weak self] in
+            self?.refreshWatchedDirectory()
+        }
+        audioCoordinator.onCaptureStopped = { [weak self] in
+            self?.refreshWatchedDirectory()
+            self?.triggerDirectoryScans()
+        }
 
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
             self?.promptLoginItemIfNeeded()
@@ -1346,8 +1361,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func resolveScreencaptureDirectory() -> String {
-        if let scDefaults = UserDefaults(suiteName: "com.apple.screencapture"),
-           let rawLoc = scDefaults.string(forKey: "location"), !rawLoc.isEmpty {
+        let domain = "com.apple.screencapture" as CFString
+        CFPreferencesAppSynchronize(domain)
+        if let rawLoc = CFPreferencesCopyAppValue("location" as CFString, domain) as? String, !rawLoc.isEmpty {
             let expanded = (rawLoc as NSString).expandingTildeInPath
             var isDir: ObjCBool = false
             if FileManager.default.fileExists(atPath: expanded, isDirectory: &isDir), isDir.boolValue {
