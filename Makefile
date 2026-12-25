@@ -1,6 +1,6 @@
 VERSION      := 1.0.0
 BUNDLE_ID    := com.gabriel.slimshot
-NOTARY_PROFILE ?= slimshot-notary
+NOTARY_PROFILE ?= apple-notary
 
 BUILD_DIR    := build
 DIST_DIR     := dist
@@ -22,7 +22,7 @@ PKG_LIBS    := $(shell pkg-config --libs libavformat libavcodec libswresample li
 
 CFLAGS  := -O3 $(ARCH_CFLAGS) $(PKG_CFLAGS)
 LDFLAGS := -L$(BREW_PREFIX)/lib -Xlinker -rpath -Xlinker $(BREW_PREFIX)/lib $(PKG_LIBS) -lpthread
-FRAMEWORKS := -framework AppKit -framework CoreGraphics -framework QuartzCore -framework CoreAudio -framework CoreVideo
+FRAMEWORKS := -framework AppKit -framework CoreGraphics -framework QuartzCore -framework CoreAudio -framework CoreVideo -framework ServiceManagement
 
 # Identity auto-detection:
 # - Local dev builds prefer "Apple Development:" (persists TCC permissions without release prompts)
@@ -44,7 +44,7 @@ SRCS_SWIFT := src/main.swift
 OBJS       := $(BUILD_DIR)/engine.o $(BUILD_DIR)/sysaudio.o
 ICON_ICNS  := assets/AppIcon.icns
 
-.PHONY: all icon build install standalone pkg sign-pkg notarize release clean
+.PHONY: all icon build install standalone dmg notarize-dmg release-dmg pkg sign-pkg notarize release clean
 
 all: build
 
@@ -109,6 +109,28 @@ standalone: $(OBJS) $(ICON_ICNS)
 	done
 	codesign --force --options runtime $(SIGN_TIMESTAMP) --entitlements packaging/entitlements.plist --sign "$(APP_SIGN_ID)" --identifier "$(BUNDLE_ID)" "$(BUILD_DIR)/dist-app/SlimShot.app"
 	codesign --verify --deep --strict "$(BUILD_DIR)/dist-app/SlimShot.app"
+
+# Build drag-to-Applications .dmg (only requires Developer ID Application cert)
+dmg: standalone
+	mkdir -p "$(DIST_DIR)"
+	rm -rf "$(BUILD_DIR)/dmg-stage" "$(DIST_DIR)/SlimShot-$(VERSION).dmg"
+	mkdir -p "$(BUILD_DIR)/dmg-stage"
+	ditto "$(BUILD_DIR)/dist-app/SlimShot.app" "$(BUILD_DIR)/dmg-stage/SlimShot.app"
+	ln -s /Applications "$(BUILD_DIR)/dmg-stage/Applications"
+	hdiutil create -volname "SlimShot" -srcfolder "$(BUILD_DIR)/dmg-stage" -ov -format UDZO "$(DIST_DIR)/SlimShot-$(VERSION).dmg"
+	rm -rf "$(BUILD_DIR)/dmg-stage"
+	@if [ "$(APP_SIGN_ID)" != "-" ] && [ "$(RELEASE)" = "1" ]; then \
+		codesign --force --timestamp --sign "$(APP_SIGN_ID)" "$(DIST_DIR)/SlimShot-$(VERSION).dmg"; \
+	fi
+
+notarize-dmg:
+	xcrun notarytool submit "$(DIST_DIR)/SlimShot-$(VERSION).dmg" --keychain-profile "$(NOTARY_PROFILE)" --wait
+	xcrun stapler staple "$(DIST_DIR)/SlimShot-$(VERSION).dmg"
+	spctl -a -vv -t open --context context:primary-signature "$(DIST_DIR)/SlimShot-$(VERSION).dmg"
+
+release-dmg:
+	$(MAKE) dmg RELEASE=1
+	$(MAKE) notarize-dmg RELEASE=1
 
 # Build macOS .pkg installer (installs /Applications/SlimShot.app + /usr/local/bin/slimshot + starts LaunchAgent)
 pkg: standalone

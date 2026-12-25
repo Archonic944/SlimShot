@@ -3,6 +3,7 @@ import CoreGraphics
 import Darwin
 import Foundation
 import QuartzCore
+import ServiceManagement
 import notify
 
 // MARK: - Logging
@@ -72,6 +73,20 @@ final class Prefs {
         }
         set {
             CFPreferencesSetAppValue("audioPreflightDone" as CFString, newValue as CFBoolean, Prefs.appID)
+            sync()
+        }
+    }
+
+    var suppressLoginPrompt: Bool {
+        get {
+            sync()
+            if let val = CFPreferencesCopyAppValue("suppressLoginPrompt" as CFString, Prefs.appID) as? NSNumber {
+                return val.boolValue
+            }
+            return false
+        }
+        set {
+            CFPreferencesSetAppValue("suppressLoginPrompt" as CFString, newValue as CFBoolean, Prefs.appID)
             sync()
         }
     }
@@ -1253,6 +1268,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         audioCoordinator = SystemAudioCoordinator(prefs: prefs)
         indicator = NotchIndicatorController(prefs: prefs, audioCoordinator: audioCoordinator)
 
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+            self?.promptLoginItemIfNeeded()
+        }
+
         // One-time preflight on launch if system audio is enabled so macOS prompts "Allow audio capture" upfront instead of mid-recording!
         if prefs.recordSystemAudio && !prefs.audioPreflightDone {
             DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.5) { [weak self] in
@@ -1282,6 +1301,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Zero-polling Darwin notification if user ever changes Screenshot.app save folder in Cmd+Shift+5 -> Options
         notify_register_dispatch("com.apple.screencaptureui.location", &locNotifyToken, .main) { [weak self] _ in
             self?.refreshWatchedDirectory()
+        }
+    }
+
+    private func promptLoginItemIfNeeded() {
+        guard !prefs.suppressLoginPrompt else { return }
+        guard SMAppService.mainApp.status != .enabled else { return }
+
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.alertStyle = .informational
+        alert.messageText = "Open SlimShot at Login"
+        alert.informativeText = "SlimShot is meant to open at login and run in the background. Clicking Continue automatically adds it to your Login Items (System Settings → General → Login Items & Extensions)."
+        alert.addButton(withTitle: "Continue")
+        alert.addButton(withTitle: "Not Now")
+        alert.showsSuppressionButton = true
+        alert.suppressionButton?.title = "Don't show again"
+
+        let response = alert.runModal()
+        if alert.suppressionButton?.state == .on {
+            prefs.suppressLoginPrompt = true
+        }
+        if response == .alertFirstButtonReturn {
+            do {
+                try SMAppService.mainApp.register()
+                if SMAppService.mainApp.status == .requiresApproval {
+                    SMAppService.openSystemSettingsLoginItems()
+                }
+                slimLog("Registered SlimShot login item (status: \(SMAppService.mainApp.status.rawValue))")
+            } catch {
+                slimLog("Failed to register SlimShot login item: \(error.localizedDescription)")
+            }
         }
     }
 
